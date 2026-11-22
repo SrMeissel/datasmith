@@ -14,8 +14,10 @@ import (
     "os/signal"
     "time"
     "syscall"
+    "database/sql"
 )
 
+// fails to autodetect terminal capablities, uses termenv to force to ANSI
 import "github.com/muesli/termenv"
 
 import "github.com/charmbracelet/lipgloss"
@@ -29,10 +31,7 @@ import "github.com/charmbracelet/wish"
 import "github.com/charmbracelet/wish/bubbletea"
 import "github.com/charmbracelet/wish/logging"
 
-type Message struct {
-    Role string `json:"role"`
-    Content string `json:"content"`
-}
+import _ "modernc.org/sqlite"
 
 //====================================custom bubbletea messages===============
 
@@ -41,6 +40,7 @@ type streamStartMsg struct {
     decoder *json.Decoder
     err error
 }
+
 type streamNextMsg struct {
     content string
     done bool
@@ -50,8 +50,15 @@ type streamNextMsg struct {
 
 //============================================================================
 
+type Message struct {
+    Role string `json:"role"`
+    Content string `json:"content"`
+}
+
 type Model struct {
     messages []Message
+    db *sql.DB
+    currentChat int
 
     input textinput.Model
     chatBox viewport.Model
@@ -63,6 +70,12 @@ type Model struct {
 }
 
 func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
+
+    activeChatID := 0
+    messages := loadChat(globalDB, activeChatID)
+
+    //===================================styles/formatting===========================
+
     renderer := lipgloss.NewRenderer(s)
     renderer.SetColorProfile(termenv.TrueColor)
     styles := BuildStyles(renderer)
@@ -75,7 +88,16 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
     vp := viewport.New(0, 0)
     vp.Style = styles.ChatBoxStyle
 
-    return Model{input: ti, chatBox: vp, styles: styles},
+    //=================================================================================
+
+    return Model{
+    messages: messages,
+    db: globalDB,
+    currentChat: activeChatID,
+    input: ti,
+    chatBox: vp,
+    styles: styles,
+    },
     []tea.ProgramOption{tea.WithAltScreen()}
 }
 
@@ -112,9 +134,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	
 	case tea.KeyEnter:
 	    if m.input.Value() != "" {
-		m.messages = append(m.messages, Message{Role: "user", Content: m.input.Value() })
+		message := Message{Role: "user", Content: m.input.Value() }
+		m.messages = append(m.messages, message)
 		m.input.Reset()
 
+		saveMessage(m.db, m.currentChat, message)
 		m.chatBox.SetContent(constructChat(m, m.width))
 		m.chatBox.GotoBottom()
 		//cmds = append(cmds, fetchAIResponse(m.messages))
@@ -133,6 +157,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.chatBox.Width = msg.Width
 	inputHeight := lipgloss.Height(m.styles.InputStyle.Render(m.input.View()))
 	m.chatBox.Height = msg.Height - inputHeight// - 1
+	
+	m.chatBox.SetContent(constructChat(m, m.width)) //======================================
 
     case streamStartMsg:
 	if msg.err != nil {
@@ -143,8 +169,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.messages = append(m.messages, Message{Role:"assistant", Content: ""})
 	cmds = append(cmds, readNextChunk(msg.reader, msg.decoder))
+
     case streamNextMsg:
 	if msg.done{
+	    saveMessage(m.db, m.currentChat, m.messages[len(m.messages) - 1])
 	    break
 	}
 
@@ -175,6 +203,8 @@ func (m Model) View() string {
 
     return m.styles.AppStyle.Render(lipgloss.JoinVertical(lipgloss.Left, m.chatBox.View(), inputView))
 }
+
+//=================================================================================================
 
 func startOllamaStream(messages []Message) tea.Cmd {
     return func() tea.Msg {
@@ -216,6 +246,8 @@ func readNextChunk(reader io.ReadCloser, decoder *json.Decoder) tea.Cmd {
     }
 }
 
+//=============================================================================================================
+
 func constructChat(m Model, width int) string {
     userStyle := m.styles.UserTextStyle.Width(width)
     //responseStyle := m.styles.ResponseTextStyle.Width(width)
@@ -244,7 +276,18 @@ func constructChat(m Model, width int) string {
     return chatBuilder.String()
 }
 
+var globalDB *sql.DB
+
 func main() {
+    var err error
+    globalDB, err = initDataBase("/data/chats.db")
+    if err != nil {
+	panic(err)
+    }
+    defer globalDB.Close()
+
+    //====================================================================================
+
     s, err := wish.NewServer(
 	wish.WithAddress(net.JoinHostPort("0.0.0.0", "22")),
 	wish.WithHostKeyPath(".ssh/term_info_ed25519"),
@@ -255,6 +298,8 @@ func main() {
 	fmt.Println("Could not start server: ", err)
 	return
     }
+
+    //=====================================================================================
 
     done := make(chan os.Signal, 1)
     signal.Notify(done, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)

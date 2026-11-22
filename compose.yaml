@@ -2,13 +2,14 @@ services:
   datasmith:
     build: .
     environment:
-      - API= #URL goes here
+      - API= ${OLLAMA}
     networks:
       - ai-net
     ports:
       - "44:22"
     volumes:
-      - ssh_keys:/.ssh
+      - ssh_keys:/.ssh # managed volume
+      - ./data:/data # bind Mount
 
 networks:
   ai-net:
