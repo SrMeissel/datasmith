@@ -1,37 +1,21 @@
 package main
 
 import (
-    "context"
-    "errors"
     "fmt"
     "strings"
     "bytes"
     "encoding/json"
     "io"
     "net/http"
-    "net"
     "os"
-    "os/signal"
-    "time"
-    "syscall"
     "database/sql"
 )
-
-// fails to autodetect terminal capablities, uses termenv to force to ANSI
-import "github.com/muesli/termenv"
 
 import "github.com/charmbracelet/lipgloss"
 import "github.com/charmbracelet/glamour"
 import "github.com/charmbracelet/bubbles/viewport"
 import "github.com/charmbracelet/bubbles/textinput"
 import "github.com/charmbracelet/bubbletea"
-
-import "github.com/charmbracelet/ssh"
-import "github.com/charmbracelet/wish"
-import "github.com/charmbracelet/wish/bubbletea"
-import "github.com/charmbracelet/wish/logging"
-
-import _ "modernc.org/sqlite"
 
 //====================================custom bubbletea messages===============
 
@@ -55,7 +39,7 @@ type Message struct {
     Content string `json:"content"`
 }
 
-type Model struct {
+type chatModel struct {
     messages []Message
     db *sql.DB
     currentChat int
@@ -69,16 +53,8 @@ type Model struct {
     styles Styles
 }
 
-func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
-
-    activeChatID := 0
-    messages := loadChat(globalDB, activeChatID)
-
-    //===================================styles/formatting===========================
-
-    renderer := lipgloss.NewRenderer(s)
-    renderer.SetColorProfile(termenv.TrueColor)
-    styles := BuildStyles(renderer)
+func newChatModel(db *sql.DB, chatID int, styles Styles) chatModel {
+    messages := loadChat(db, chatID)
 
     ti := textinput.New()
     ti.Placeholder = "Start Typing..."
@@ -88,43 +64,27 @@ func teaHandler(s ssh.Session) (tea.Model, []tea.ProgramOption) {
     vp := viewport.New(0, 0)
     vp.Style = styles.ChatBoxStyle
 
-    //=================================================================================
-
-    return Model{
+    return chatModel{
     messages: messages,
-    db: globalDB,
-    currentChat: activeChatID,
+    db: db,
+    currentChat: chatID,
     input: ti,
     chatBox: vp,
     styles: styles,
-    },
-    []tea.ProgramOption{tea.WithAltScreen()}
-}
-
-func publicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
-    data, err := os.ReadFile(".ssh/authorized_keys")
-    if err != nil {
-	return false
     }
-
-    for len(data) > 0 {
-	allowKey, _, _, rest, err := ssh.ParseAuthorizedKey(data)
-	if err != nil {
-	    break
-	}
-	if ssh.KeysEqual(key, allowKey) {
-	    return true
-	}
-	data = rest
-    }
-    return false
 }
 
-func (m Model) Init() tea.Cmd {
-    return nil
+func (m chatModel) resize(width int, height int) {
+	m.input.Width = width - 4
+	m.chatBox.Width = width
+
+	inputHeight := lipgloss.Height(m.styles.InputStyle.Render(m.input.View()))
+	m.chatBox.Height = height - inputHeight// - 1
+	
+	m.chatBox.SetContent(constructChat(m, m.width)) 
 }
 
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m chatModel) Update(msg tea.Msg) (chatModel, tea.Cmd) {
     var cmds []tea.Cmd
 
     switch msg := msg.(type) {
@@ -145,21 +105,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, startOllamaStream(m.messages))
 	    }	
 
-	case tea.KeyCtrlC, tea.KeyEsc:
-	    return m, tea.Quit
 	}
-
-    case tea.WindowSizeMsg:
-	m.width = msg.Width
-	m.height = msg.Height
-	m.input.Width = msg.Width - 4
-
-	m.chatBox.Width = msg.Width
-	inputHeight := lipgloss.Height(m.styles.InputStyle.Render(m.input.View()))
-	m.chatBox.Height = msg.Height - inputHeight// - 1
-	
-	m.chatBox.SetContent(constructChat(m, m.width)) //======================================
-
     case streamStartMsg:
 	if msg.err != nil {
 	    errorText := fmt.Sprintf("Error connecting to ollama: %v", msg.err)
@@ -194,7 +140,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
     return m, tea.Batch(cmds...)
 }
 
-func (m Model) View() string {
+func (m chatModel) render() string {
     if m.width == 0 || m.height == 0 {
 	return "wait."
     }
@@ -248,7 +194,7 @@ func readNextChunk(reader io.ReadCloser, decoder *json.Decoder) tea.Cmd {
 
 //=============================================================================================================
 
-func constructChat(m Model, width int) string {
+func constructChat(m chatModel, width int) string {
     userStyle := m.styles.UserTextStyle.Width(width)
     //responseStyle := m.styles.ResponseTextStyle.Width(width)
 
@@ -276,46 +222,3 @@ func constructChat(m Model, width int) string {
     return chatBuilder.String()
 }
 
-var globalDB *sql.DB
-
-func main() {
-    var err error
-    globalDB, err = initDataBase("/data/chats.db")
-    if err != nil {
-	panic(err)
-    }
-    defer globalDB.Close()
-
-    //====================================================================================
-
-    s, err := wish.NewServer(
-	wish.WithAddress(net.JoinHostPort("0.0.0.0", "22")),
-	wish.WithHostKeyPath(".ssh/term_info_ed25519"),
-	wish.WithPublicKeyAuth(publicKeyHandler),
-	wish.WithMiddleware(bubbletea.Middleware(teaHandler), logging.Middleware()),
-    )
-    if err != nil {
-	fmt.Println("Could not start server: ", err)
-	return
-    }
-
-    //=====================================================================================
-
-    done := make(chan os.Signal, 1)
-    signal.Notify(done, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
-
-    fmt.Println("starting SSH server")
-    go func() {
-	if err = s.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
-	    fmt.Println("Could not listen:", err)
-	}
-    }()
-
-    <-done
-    fmt.Println("Stopping SSH Server")
-    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-    defer cancel()
-    if err := s.Shutdown(ctx); err != nil {
-	fmt.Println("Could not stop server cleanly:", err)
-    }
-}
