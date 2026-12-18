@@ -11,13 +11,15 @@ import (
     "database/sql"
 )
 
-import "github.com/charmbracelet/lipgloss"
-import "github.com/charmbracelet/glamour"
-import "github.com/charmbracelet/bubbles/viewport"
-import "github.com/charmbracelet/bubbles/textinput"
-import "github.com/charmbracelet/bubbletea"
+import "charm.land/bubbletea/v2"
+import "charm.land/lipgloss/v2"
+import "charm.land/glamour/v2"
+import "charm.land/bubbles/v2/viewport"
+import "charm.land/bubbles/v2/textinput"
 
 //====================================custom bubbletea messages===============
+
+
 
 type streamStartMsg struct {
     reader io.ReadCloser
@@ -43,6 +45,7 @@ type chatModel struct {
     messages []Message
     db *sql.DB
     currentChat int
+    streaming bool 
 
     input textinput.Model
     chatBox viewport.Model
@@ -61,7 +64,7 @@ func newChatModel(db *sql.DB, chatID int, styles Styles) chatModel {
     ti.Focus()
     ti.CharLimit = 500
 
-    vp := viewport.New(0, 0)
+    vp := viewport.New()
     vp.Style = styles.ChatBoxStyle
 
     return chatModel{
@@ -74,23 +77,26 @@ func newChatModel(db *sql.DB, chatID int, styles Styles) chatModel {
     }
 }
 
-func (m chatModel) resize(width int, height int) {
-	m.input.Width = width - 4
-	m.chatBox.Width = width
+func (m *chatModel) resize(width int, height int) {
+	m.width = width
+	m.height = height
+
+	m.input.SetWidth(width-4)
+	m.chatBox.SetWidth(width)
 
 	inputHeight := lipgloss.Height(m.styles.InputStyle.Render(m.input.View()))
-	m.chatBox.Height = height - inputHeight// - 1
+	m.chatBox.SetHeight(height - inputHeight)
 	
-	m.chatBox.SetContent(constructChat(m, m.width)) 
+	m.chatBox.SetContent(constructChat(*m, m.width)) 
 }
 
-func (m chatModel) Update(msg tea.Msg) (chatModel, tea.Cmd) {
+func (m chatModel) UpdateState(msg tea.Msg) (chatModel, tea.Cmd) {
     var cmds []tea.Cmd
 
     switch msg := msg.(type) {
 
-    case tea.KeyMsg:
-	switch msg.Type {
+    case tea.KeyPressMsg:
+	switch msg.Code {
 	
 	case tea.KeyEnter:
 	    if m.input.Value() != "" {
@@ -101,24 +107,47 @@ func (m chatModel) Update(msg tea.Msg) (chatModel, tea.Cmd) {
 		saveMessage(m.db, m.currentChat, message)
 		m.chatBox.SetContent(constructChat(m, m.width))
 		m.chatBox.GotoBottom()
-		//cmds = append(cmds, fetchAIResponse(m.messages))
 		cmds = append(cmds, startOllamaStream(m.messages))
+		m.streaming = true
 	    }	
 
 	}
+    }
+    //===========================================bubble update==========================================
+    
+    var ipcmd tea.Cmd
+    m.input, ipcmd = m.input.Update(msg)
+    cmds = append(cmds, ipcmd)
+   
+    var vpcmd tea.Cmd
+    m.chatBox, vpcmd = m.chatBox.Update(msg)
+    cmds = append(cmds, vpcmd)
+
+    return m, tea.Batch(cmds...)
+}
+
+
+func (m chatModel) UpdateStream(msg tea.Msg) (chatModel, tea.Cmd) {
+    
+    var cmds []tea.Cmd
+    
+    switch msg := msg.(type) {
+
     case streamStartMsg:
 	if msg.err != nil {
 	    errorText := fmt.Sprintf("Error connecting to ollama: %v", msg.err)
 	    m.messages = append(m.messages, Message{Role: "assistant", Content: errorText})
 	    m.chatBox.SetContent(constructChat(m, m.width))
+	    m.streaming = false
 	    break
 	}
 	m.messages = append(m.messages, Message{Role:"assistant", Content: ""})
 	cmds = append(cmds, readNextChunk(msg.reader, msg.decoder))
 
     case streamNextMsg:
-	if msg.done{
+	if msg.done {
 	    saveMessage(m.db, m.currentChat, m.messages[len(m.messages) - 1])
+	    m.streaming = false
 	    break
 	}
 
@@ -130,13 +159,7 @@ func (m chatModel) Update(msg tea.Msg) (chatModel, tea.Cmd) {
 
 	cmds = append(cmds, readNextChunk(msg.reader, msg.decoder))
     }
-
-    //===========================================bubble update==========================================
-    var ipcmd, vpcmd tea.Cmd
-    m.input, ipcmd = m.input.Update(msg)
-    m.chatBox, vpcmd = m.chatBox.Update(msg)
-    cmds = append(cmds,ipcmd, vpcmd)
-
+    
     return m, tea.Batch(cmds...)
 }
 
@@ -146,7 +169,6 @@ func (m chatModel) render() string {
     }
 
     inputView := m.styles.InputStyle.Render(m.input.View())
-
     return m.styles.AppStyle.Render(lipgloss.JoinVertical(lipgloss.Left, m.chatBox.View(), inputView))
 }
 
@@ -221,4 +243,3 @@ func constructChat(m chatModel, width int) string {
     }
     return chatBuilder.String()
 }
-

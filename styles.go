@@ -1,6 +1,10 @@
 package main
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"strings"
+
+	"charm.land/lipgloss/v2"
+)
 
 var (
     BgColor   = lipgloss.Color("#111111")
@@ -61,6 +65,8 @@ var (
 type Styles struct {
     AppStyle lipgloss.Style
 
+    BorderStyle lipgloss.Style
+
     InputStyle lipgloss.Style
     ChatBoxStyle lipgloss.Style
 
@@ -68,12 +74,55 @@ type Styles struct {
     ResponseTextStyle lipgloss.Style
 }
 
-func BuildStyles(r *lipgloss.Renderer) Styles {
+func BuildStyles() Styles {
+    
+    borderStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderBackground(BgColor).BorderForeground(FgColor).Padding(0, 1)
+
     return Styles{
-	AppStyle: r.NewStyle(),
-	InputStyle: r.NewStyle().Background(BgColor).Foreground(FgColor).Border(lipgloss.RoundedBorder()).BorderBackground(BgColor).BorderForeground(FgColor).Padding(0, 1),
-	ChatBoxStyle: r.NewStyle().Background(BgColor).Foreground(FgColor),
-	UserTextStyle: r.NewStyle().Align(lipgloss.Right),
-	ResponseTextStyle: r.NewStyle().Align(lipgloss.Left),
+	AppStyle: lipgloss.NewStyle(),
+	BorderStyle: borderStyle,
+	InputStyle: lipgloss.NewStyle().Background(BgColor).Foreground(FgColor).Inherit(borderStyle),
+	ChatBoxStyle: lipgloss.NewStyle().Background(BgColor).Foreground(FgColor),
+	UserTextStyle: lipgloss.NewStyle().Align(lipgloss.Right),
+	ResponseTextStyle: lipgloss.NewStyle().Align(lipgloss.Left),
     }
+}
+
+//assuming title, footer, and content are already rendered
+func renderTitledBox(styles Styles, title, footer, content string, width int) string {
+
+    border := lipgloss.NormalBorder()
+
+    // 1. Wrap pre-rendered content with left/right borders only
+    bodyStyle := styles.BorderStyle.
+	Width(width - 2).
+	Border(lipgloss.RoundedBorder(), false, true, false, true).
+	Padding(1, 2)
+
+    body := bodyStyle.Render(content)
+    innerWidth := lipgloss.Width(body) - 2
+
+    // 2. Top border: ┌─<title>─────────┐
+    topPrefix := ""
+    if title != "" {
+	topPrefix = styles.BorderStyle.Render(border.Top) + title
+    }
+    topFill := max(0, innerWidth-lipgloss.Width(topPrefix))
+    topLine :=
+	styles.BorderStyle.Render(border.TopLeft) +
+	topPrefix +
+	styles.BorderStyle.Render(strings.Repeat(border.Top, topFill) +
+	border.TopRight)
+
+    // 3. Bottom border: └─────────<footer >─┘
+    bottomSuffix := ""
+    if footer != "" {
+	bottomSuffix = footer + styles.BorderStyle.Render(border.Bottom)
+    }
+    bottomFill := max(0, innerWidth-lipgloss.Width(bottomSuffix))
+    bottomLine := styles.BorderStyle.Render(border.BottomLeft+strings.Repeat(border.Bottom, bottomFill)) +
+	bottomSuffix +
+	styles.BorderStyle.Render(border.BottomRight)
+
+	return lipgloss.JoinVertical(lipgloss.Left, topLine, body, bottomLine)
 }

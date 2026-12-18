@@ -12,23 +12,31 @@ import (
     "database/sql"
 )
 
-// fails to autodetect terminal capablities, uses termenv to force to ANSI
-import "github.com/muesli/termenv"
-
-import "github.com/charmbracelet/lipgloss"
-import "github.com/charmbracelet/bubbletea"
-import "github.com/charmbracelet/ssh"
-import "github.com/charmbracelet/wish"
-import "github.com/charmbracelet/wish/bubbletea"
-import "github.com/charmbracelet/wish/logging"
+import "charm.land/bubbletea/v2"
+import "charm.land/wish/v2"
+import "charm.land/ssh"
+import "charm.land/wish/v2/bubbletea"
+import "charm.land/wish/v2/logging"
 
 //============================================================================================================
+
+type Focus int
+const (
+    chatFocus Focus = iota
+    menuFocus
+)
 
 type Model struct {
     width int
     height int
 
+    focus Focus
+
     chat chatModel
+    menu *menuModel
+
+    db *sql.DB
+    styles Styles
 }
 
 func (m Model) Init() tea.Cmd {
@@ -40,29 +48,55 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
     switch msg := msg.(type) {
 
-    case tea.KeyMsg:
-	switch msg.Type {
+    case tea.KeyPressMsg:
+	switch msg.String() {
 
-	case tea.KeyCtrlC, tea.KeyEsc:
+	case "ctrl+c":
 	    return m, tea.Quit
+	
+	case "esc":
+	    m.focus = menuFocus
+	    m.menu = newMenuModel(m.db, 0, m.styles) 
 	}
 
     case tea.WindowSizeMsg:
 	m.width = msg.Width
 	m.height = msg.Height
 	m.chat.resize(msg.Width, msg.Height)
+	//menu shouldnt need resize because it only exists with focus
 
+    case closeMenuMsg:
+	m.focus = chatFocus
+	m.menu = nil
     }
 
     var chatcmd tea.Cmd
-    m.chat, chatcmd = m.chat.Update(msg)
-    cmds = append(cmds, chatcmd)
+    if m.focus == chatFocus  {
+	m.chat, chatcmd = m.chat.UpdateState(msg)
+	cmds = append(cmds, chatcmd)
+    }
+    if m.chat.streaming {
+	m.chat, chatcmd = m.chat.UpdateStream(msg)
+	cmds = append(cmds, chatcmd)
+    }
+
+    if m.focus == menuFocus  {
+	var menucmd tea.Cmd
+	*m.menu, menucmd = m.menu.Update(msg)
+	cmds = append(cmds, menucmd)
+    }
+
     return m, tea.Batch(cmds...)
 }
 
 
-func (m Model) View() string {
-    return m.chat.render()
+func (m Model) View() tea.View {
+    
+    chat := m.chat.render()
+
+    v := tea.NewView(chat)
+    v.AltScreen = true
+    return v
 }
 
 //==========================================================init==============================================
@@ -90,14 +124,17 @@ func publicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 
 func teaHandler (s ssh.Session) (tea.Model, []tea.ProgramOption) {
 
-    renderer := lipgloss.NewRenderer(s)
-    renderer.SetColorProfile(termenv.TrueColor)
-    styles := BuildStyles(renderer)
+    styles := BuildStyles()
 
     return Model{
+	focus: chatFocus,
+	db: globalDB,
+	styles: styles,
+
 	chat: newChatModel(globalDB, 0, styles),
+	menu: nil,
     },
-    []tea.ProgramOption{tea.WithAltScreen()}
+    []tea.ProgramOption{}
 }
 
 func main() {
