@@ -13,7 +13,6 @@ type newChatMsg struct {}
 type openChatMsg struct {
     chatID int
 }
-type closeMenuMsg struct{}
 
 type menuModel struct {
    db *sql.DB
@@ -63,8 +62,6 @@ func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
 	    if len(m.chats) > 0 {
 		chatID := m.chats[m.cursor].ID
 		cmd = func() tea.Msg {return openChatMsg{chatID: chatID}}
-		cmds = append(cmds, cmd)
-		cmd = func() tea.Msg {return closeMenuMsg{}}
 		cmds = append(cmds, cmd)
 	    }
 	case "n":

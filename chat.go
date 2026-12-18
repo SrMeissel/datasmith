@@ -112,14 +112,6 @@ func (m chatModel) UpdateState(msg tea.Msg) (chatModel, tea.Cmd) {
 	    }	
 
 	}
-
-    case openChatMsg:
-	if(!m.streaming) {
-	    newChat := newChatModel(m.db, msg.chatID, m.styles)
-	    newChat.resize(m.width, m.height)
-	    return newChat, tea.Batch(cmds...)
-	}
-
     }
     //===========================================bubble update==========================================
     
