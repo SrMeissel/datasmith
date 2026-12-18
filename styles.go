@@ -76,10 +76,10 @@ type Styles struct {
 
 func BuildStyles() Styles {
     
-    borderStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderBackground(BgColor).BorderForeground(FgColor).Padding(0, 1)
+    borderStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderBackground(BgColor).Background(BgColor).BorderForeground(FgColor).Padding(0, 1)
 
     return Styles{
-	AppStyle: lipgloss.NewStyle(),
+	AppStyle: lipgloss.NewStyle().Background(BgColor).Foreground(FgColor),
 	BorderStyle: borderStyle,
 	InputStyle: lipgloss.NewStyle().Background(BgColor).Foreground(FgColor).Inherit(borderStyle),
 	ChatBoxStyle: lipgloss.NewStyle().Background(BgColor).Foreground(FgColor),
@@ -105,24 +105,24 @@ func renderTitledBox(styles Styles, title, footer, content string, width int) st
     // 2. Top border: ┌─<title>─────────┐
     topPrefix := ""
     if title != "" {
-	topPrefix = styles.BorderStyle.Render(border.Top) + title
+	topPrefix = styles.AppStyle.Render(border.Top) + title
     }
     topFill := max(0, innerWidth-lipgloss.Width(topPrefix))
     topLine :=
-	styles.BorderStyle.Render(border.TopLeft) +
+	styles.AppStyle.Render(border.TopLeft) +
 	topPrefix +
-	styles.BorderStyle.Render(strings.Repeat(border.Top, topFill) +
+	styles.AppStyle.Render(strings.Repeat(border.Top, topFill) +
 	border.TopRight)
 
     // 3. Bottom border: └─────────<footer >─┘
     bottomSuffix := ""
     if footer != "" {
-	bottomSuffix = footer + styles.BorderStyle.Render(border.Bottom)
+	bottomSuffix = footer + styles.AppStyle.Render(border.Bottom)
     }
     bottomFill := max(0, innerWidth-lipgloss.Width(bottomSuffix))
-    bottomLine := styles.BorderStyle.Render(border.BottomLeft+strings.Repeat(border.Bottom, bottomFill)) +
+    bottomLine := styles.AppStyle.Render(border.BottomLeft+strings.Repeat(border.Bottom, bottomFill)) +
 	bottomSuffix +
-	styles.BorderStyle.Render(border.BottomRight)
+	styles.AppStyle.Render(border.BottomRight)
 
 	return lipgloss.JoinVertical(lipgloss.Left, topLine, body, bottomLine)
 }

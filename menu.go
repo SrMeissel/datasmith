@@ -23,12 +23,21 @@ type menuModel struct {
    cursor int
 
     styles Styles
+    width int
+    height int 
 }
 
 func newMenuModel(db *sql.DB, projectID int, styles Styles) *menuModel {
+
+    chats, err := listChats(db, projectID)
+    if err != nil {
+	//damn
+    }
+
     return &menuModel{
 	db: db,
 	projectID: projectID,
+	chats: chats,
 	styles: styles,
     }
 }
@@ -90,10 +99,13 @@ func (m *menuModel) render(styles Styles) string {
 	}
     }
 
+    title := styles.AppStyle.Render("SELECT CHAT")
+    footer := styles.AppStyle.Render("↑/↓ nav • enter • n new • esc")
+
     return renderTitledBox(
 	styles,
-	"SELECT CHAT",
-	"↑/↓ nav • enter • n new • esc",
+	title,
+	footer,
 	b.String(),
 	dialogWidth,
 	)

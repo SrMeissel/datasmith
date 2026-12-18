@@ -1,22 +1,23 @@
 package main
 
 import (
-    "context"
-    "errors"
-    "fmt"
-    "net"
-    "os"
-    "os/signal"
-    "time"
-    "syscall"
-    "database/sql"
-)
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-import "charm.land/bubbletea/v2"
-import "charm.land/wish/v2"
-import "charm.land/ssh"
-import "charm.land/wish/v2/bubbletea"
-import "charm.land/wish/v2/logging"
+	"charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"charm.land/ssh"
+	"charm.land/wish/v2"
+	"charm.land/wish/v2/bubbletea"
+	"charm.land/wish/v2/logging"
+)
 
 //============================================================================================================
 
@@ -55,19 +56,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	    return m, tea.Quit
 	
 	case "esc":
-	    m.focus = menuFocus
-	    m.menu = newMenuModel(m.db, 0, m.styles) 
+	    if m.focus != menuFocus {
+		m.focus = menuFocus
+		m.menu = newMenuModel(m.db, 0, m.styles) 
+	    } else {
+		m.focus = chatFocus
+		m.menu = nil
+	    }
 	}
 
     case tea.WindowSizeMsg:
 	m.width = msg.Width
 	m.height = msg.Height
 	m.chat.resize(msg.Width, msg.Height)
-	//menu shouldnt need resize because it only exists with focus
 
-    case closeMenuMsg:
-	m.focus = chatFocus
-	m.menu = nil
+    case openChatMsg:
+	if(!m.chat.streaming) {
+	    newChat := newChatModel(m.chat.db, msg.chatID, m.chat.styles)
+	    newChat.resize(m.width, m.height)
+	    m.chat = newChat
+	    m.focus = chatFocus
+	    m.menu = nil
+	}
     }
 
     var chatcmd tea.Cmd
@@ -91,10 +101,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 
 func (m Model) View() tea.View {
+    var layers []*lipgloss.Layer
     
     chat := m.chat.render()
+    layers = append(layers, lipgloss.NewLayer(chat))
 
-    v := tea.NewView(chat)
+    if m.focus == menuFocus {
+	menu := m.menu.render(m.styles)
+	w, h := lipgloss.Size(menu)
+	x := (m.width-w)/2
+	y := (m.height-h)/2
+	layers = append(layers, lipgloss.NewLayer(menu).X(x).Y(y))
+    }
+    
+    compositor := lipgloss.NewCompositor(layers...)
+    v := tea.NewView(compositor.Render())
     v.AltScreen = true
     return v
 }
@@ -114,7 +135,7 @@ func publicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	if err != nil {
 	    break
 	}
-	if ssh.KeysEqual(key, allowKey) {
+if ssh.KeysEqual(key, allowKey) {
 	    return true
 	}
 	data = rest

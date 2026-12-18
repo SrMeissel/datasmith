@@ -5,5 +5,6 @@ add ssh passkey:
     echo "KEY" | sudo tee -a PATH 
 inspect database:
     tables: chats, messages, projects, users
+    sqlite3 /path.db
     SELECT * FROM {TABLE}
     rm -f ./data/chats.db*
